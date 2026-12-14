@@ -1,9 +1,9 @@
 package br.com.fullcycle.hexagonal.controllers;
 
-import br.com.fullcycle.hexagonal.dtos.CustomerDTO;
-import br.com.fullcycle.hexagonal.models.Customer;
-import br.com.fullcycle.hexagonal.services.CustomerService;
-import org.springframework.beans.factory.annotation.Autowired;
+import br.com.fullcycle.hexagonal.application.exceptions.ValidationException;
+import br.com.fullcycle.hexagonal.application.usecases.customer.CreateCustomerUseCase;
+import br.com.fullcycle.hexagonal.application.usecases.customer.GetCustomerByIdUseCase;
+import br.com.fullcycle.hexagonal.infra.dtos.NewCustomerDTO;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -13,35 +13,38 @@ import java.net.URI;
 @RequestMapping(value = "customers")
 public class CustomerController {
 
-    @Autowired
-    private CustomerService customerService;
+    private final CreateCustomerUseCase createCustomerUseCase;
+    private final GetCustomerByIdUseCase getCustomerByIdUseCase;
 
-    @PostMapping
-    public ResponseEntity<?> create(@RequestBody CustomerDTO dto) {
-        if (customerService.findByCpf(dto.getCpf()).isPresent()) {
-            return ResponseEntity.unprocessableEntity().body("Customer already exists");
-        }
-        if (customerService.findByEmail(dto.getEmail()).isPresent()) {
-            return ResponseEntity.unprocessableEntity().body("Customer already exists");
-        }
-
-        var customer = new Customer();
-        customer.setName(dto.getName());
-        customer.setCpf(dto.getCpf());
-        customer.setEmail(dto.getEmail());
-
-        customer = customerService.save(customer);
-
-        return ResponseEntity.created(URI.create("/customers/" + customer.getId())).body(customer);
+    public CustomerController(CreateCustomerUseCase createCustomerUseCase,  GetCustomerByIdUseCase getCustomerByIdUseCase) {
+        this.createCustomerUseCase = createCustomerUseCase;
+        this.getCustomerByIdUseCase = getCustomerByIdUseCase;
     }
 
-    @GetMapping("/{id}")
-    public ResponseEntity<?> get(@PathVariable Long id) {
-        var customer = customerService.findById(id);
-        if (customer.isEmpty()) {
-            return ResponseEntity.notFound().build();
-        }
 
-        return ResponseEntity.ok(customer.get());
+    @PostMapping
+    public ResponseEntity<?> create(@RequestBody NewCustomerDTO dto) {
+       try {
+           final CreateCustomerUseCase.Input input = new CreateCustomerUseCase.Input(
+                   dto.document(),
+                   dto.email(),
+                   dto.name()
+           );
+           final CreateCustomerUseCase.Output output = createCustomerUseCase.execute(input);
+
+           return ResponseEntity.created(URI.create("/customers/" + output.id())).body(output);
+       } catch (ValidationException e) {
+           return ResponseEntity.unprocessableEntity().body(e.getMessage());
+       }
+    }
+
+
+    @GetMapping("/{id}")
+    public ResponseEntity<?> get(@PathVariable String id) {
+        final GetCustomerByIdUseCase.Input input = new GetCustomerByIdUseCase.Input(id);
+
+        return getCustomerByIdUseCase.execute(input)
+                .map(ResponseEntity::ok)
+                .orElseGet(ResponseEntity.notFound()::build);
     }
 }

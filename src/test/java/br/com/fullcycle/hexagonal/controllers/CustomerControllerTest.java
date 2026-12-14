@@ -1,13 +1,14 @@
 package br.com.fullcycle.hexagonal.controllers;
 
-import br.com.fullcycle.hexagonal.dtos.CustomerDTO;
-import br.com.fullcycle.hexagonal.repositories.CustomerRepository;
+import br.com.fullcycle.hexagonal.infra.dtos.NewCustomerDTO;
+import br.com.fullcycle.hexagonal.application.repositories.CustomerRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.lang.NonNull;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
@@ -27,20 +28,20 @@ public class CustomerControllerTest {
     @Autowired
     private CustomerRepository customerRepository;
 
-    @AfterEach
+    @BeforeEach
     void tearDown() {
         customerRepository.deleteAll();
     }
+
+    private final String NAME = "John Doe";
+    private final String DOCUMENT = "123.456.789-01";
+    private final String EMAIL = "john.doe@gmail.com";
 
     @Test
     @DisplayName("Deve criar um cliente")
     public void testCreate() throws Exception {
 
-        var customer = new CustomerDTO();
-        customer.setCpf("12345678901");
-        customer.setEmail("john.doe@gmail.com");
-        customer.setName("John Doe");
-
+        var customer = createCustomer(NAME, DOCUMENT, EMAIL);
         final var result = this.mvc.perform(
                         MockMvcRequestBuilders.post("/customers")
                                 .contentType(MediaType.APPLICATION_JSON)
@@ -48,23 +49,26 @@ public class CustomerControllerTest {
                 )
                 .andExpect(MockMvcResultMatchers.status().isCreated())
                 .andExpect(MockMvcResultMatchers.header().exists("Location"))
-                .andExpect(MockMvcResultMatchers.jsonPath("$.id").isNumber())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.id").isString())
                 .andReturn().getResponse().getContentAsByteArray();
 
-        var actualResponse = mapper.readValue(result, CustomerDTO.class);
-        Assertions.assertEquals(customer.getName(), actualResponse.getName());
-        Assertions.assertEquals(customer.getCpf(), actualResponse.getCpf());
-        Assertions.assertEquals(customer.getEmail(), actualResponse.getEmail());
+        var actualResponse = mapper.readTree(result);
+        Assertions.assertEquals(customer.name(), actualResponse.get("name").asText());
+        Assertions.assertEquals(customer.document(), actualResponse.get("cpf").asText());
+        Assertions.assertEquals(customer.email(), actualResponse.get("email").asText());
+    }
+
+    @NonNull
+    private static NewCustomerDTO createCustomer(String name, String document, String email) {
+        return new NewCustomerDTO(name, document, email);
     }
 
     @Test
     @DisplayName("Não deve cadastrar um cliente com CPF duplicado")
     public void testCreateWithDuplicatedCPFShouldFail() throws Exception {
 
-        var customer = new CustomerDTO();
-        customer.setCpf("12345678901");
-        customer.setEmail("john.doe@gmail.com");
-        customer.setName("John Doe");
+        var customer = createCustomer(NAME, DOCUMENT, EMAIL);
+        var customerSecond = createCustomer(NAME, DOCUMENT, "john.doe2@gmail.com");
 
         // Cria o primeiro cliente
         this.mvc.perform(
@@ -74,16 +78,14 @@ public class CustomerControllerTest {
                 )
                 .andExpect(MockMvcResultMatchers.status().isCreated())
                 .andExpect(MockMvcResultMatchers.header().exists("Location"))
-                .andExpect(MockMvcResultMatchers.jsonPath("$.id").isNumber())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.id").isString())
                 .andReturn().getResponse().getContentAsByteArray();
-
-        customer.setEmail("john2@gmail.com");
 
         // Tenta criar o segundo cliente com o mesmo CPF
         this.mvc.perform(
                         MockMvcRequestBuilders.post("/customers")
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .content(mapper.writeValueAsString(customer))
+                                .content(mapper.writeValueAsString(customerSecond))
                 )
                 .andExpect(MockMvcResultMatchers.status().isUnprocessableEntity())
                 .andExpect(MockMvcResultMatchers.content().string("Customer already exists"));
@@ -93,10 +95,8 @@ public class CustomerControllerTest {
     @DisplayName("Não deve cadastrar um cliente com e-mail duplicado")
     public void testCreateWithDuplicatedEmailShouldFail() throws Exception {
 
-        var customer = new CustomerDTO();
-        customer.setCpf("12345618901");
-        customer.setEmail("john.doe@gmail.com");
-        customer.setName("John Doe");
+        var customer = new NewCustomerDTO(NAME, DOCUMENT, EMAIL);
+        var customerSecond = new NewCustomerDTO(NAME, "123.456.789-02", EMAIL);
 
         // Cria o primeiro cliente
         this.mvc.perform(
@@ -106,16 +106,14 @@ public class CustomerControllerTest {
                 )
                 .andExpect(MockMvcResultMatchers.status().isCreated())
                 .andExpect(MockMvcResultMatchers.header().exists("Location"))
-                .andExpect(MockMvcResultMatchers.jsonPath("$.id").isNumber())
+                .andExpect(MockMvcResultMatchers.jsonPath("$.id").isString())
                 .andReturn().getResponse().getContentAsByteArray();
 
-        customer.setCpf("99999918901");
-
-        // Tenta criar o segundo cliente com o mesmo CPF
+        // Tenta criar o segundo cliente com o mesmo email
         this.mvc.perform(
                         MockMvcRequestBuilders.post("/customers")
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .content(mapper.writeValueAsString(customer))
+                                .content(mapper.writeValueAsString(customerSecond))
                 )
                 .andExpect(MockMvcResultMatchers.status().isUnprocessableEntity())
                 .andExpect(MockMvcResultMatchers.content().string("Customer already exists"));
@@ -125,10 +123,7 @@ public class CustomerControllerTest {
     @DisplayName("Deve obter um cliente por id")
     public void testGet() throws Exception {
 
-        var customer = new CustomerDTO();
-        customer.setCpf("12345678901");
-        customer.setEmail("john.doe@gmail.com");
-        customer.setName("John Doe");
+        var customer = new NewCustomerDTO(NAME, DOCUMENT, EMAIL);
 
         final var createResult = this.mvc.perform(
                         MockMvcRequestBuilders.post("/customers")
@@ -137,7 +132,7 @@ public class CustomerControllerTest {
                 )
                 .andReturn().getResponse().getContentAsByteArray();
 
-        var customerId = mapper.readValue(createResult, CustomerDTO.class).getId();
+        var customerId = mapper.readTree(createResult).get("id").asText();
 
         final var result = this.mvc.perform(
                         MockMvcRequestBuilders.get("/customers/{id}", customerId)
@@ -145,10 +140,10 @@ public class CustomerControllerTest {
                 .andExpect(MockMvcResultMatchers.status().isOk())
                 .andReturn().getResponse().getContentAsByteArray();
 
-        var actualResponse = mapper.readValue(result, CustomerDTO.class);
-        Assertions.assertEquals(customerId, actualResponse.getId());
-        Assertions.assertEquals(customer.getName(), actualResponse.getName());
-        Assertions.assertEquals(customer.getCpf(), actualResponse.getCpf());
-        Assertions.assertEquals(customer.getEmail(), actualResponse.getEmail());
+        var actualResponse = mapper.readTree(result);
+        Assertions.assertEquals(customerId, actualResponse.get("id").asText());
+        Assertions.assertEquals(customer.name(), actualResponse.get("name").asText());
+        Assertions.assertEquals(customer.document(), actualResponse.get("cpf").asText());
+        Assertions.assertEquals(customer.email(), actualResponse.get("email").asText());
     }
 }
